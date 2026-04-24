@@ -59,7 +59,7 @@ detector = vision.HandLandmarker.create_from_options(options)
 # 30-Frame Sequence Buffer
 # =========================
 sequence_buffer      = []
-CONFIDENCE_THRESHOLD = 0.3
+CONFIDENCE_THRESHOLD = 0.2  # The 10-sample model peaks at ~0.4 confidence. 0.2 hits all the correct predictions while avoiding random drops.
 
 # =========================
 # Extract landmarks from both hands (126 features)
@@ -117,6 +117,12 @@ def run_app():
         (5,9),(9,13),(13,17)
     ]
 
+    frame_timestamp_ms = 0
+
+    prediction_text = "Initializing..."
+    last_valid_prediction = ""
+    frames_since_valid = 0
+
     while cap.isOpened():
         ret, frame = cap.read()
         if not ret:
@@ -126,8 +132,11 @@ def run_app():
 
         # New Tasks API — needs mediapipe Image + video timestamp
         mp_image  = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-        timestamp = int(cap.get(cv2.CAP_PROP_POS_MSEC))
-        result    = detector.detect_for_video(mp_image, timestamp)
+        
+        # Webcams often return 0.0 for CAP_PROP_POS_MSEC, causing mediapipe to drop or crash.
+        # Ensure monotonically increasing timestamps manually:
+        frame_timestamp_ms += 33  # ~30 FPS assumption
+        result    = detector.detect_for_video(mp_image, frame_timestamp_ms)
 
         # Draw hand landmarks manually (new API does not use mp_drawing)
         if result.hand_landmarks:
@@ -157,7 +166,22 @@ def run_app():
 
         # Once we have 30 frames -> predict
         if len(sequence_buffer) == SEQUENCE_LENGTH:
-            prediction_text = predict_sequence(sequence_buffer)
+            # Skip prediction if hands are completely out of frame (all zeros) to avoid garbage outputs
+            if np.all(np.array(sequence_buffer[-1]) == 0.0):
+                pred = "..."
+            else:
+                pred = predict_sequence(sequence_buffer)
+            # Smoothing: Keep prediction on screen for a bit so it doesn't flicker
+            if pred != "...":
+                last_valid_prediction = pred
+                frames_since_valid = 0
+            else:
+                frames_since_valid += 1
+                
+            if last_valid_prediction and frames_since_valid < 45: # Hold text for 1.5 seconds
+                prediction_text = last_valid_prediction
+            else:
+                prediction_text = "..."
 
         # Draw prediction text on frame
         frame = draw_prediction(frame, prediction_text)

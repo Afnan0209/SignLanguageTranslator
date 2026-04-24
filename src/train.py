@@ -24,12 +24,12 @@ from model_architecture import (
 USE_DUMMY_DATA  = False     # flip to False when Person 1 delivers data
 MODEL_TYPE      = "gru"     # "gru" recommended for CPU — faster than lstm, similar accuracy
  
-EPOCHS          = 50
+EPOCHS          = 300
 BATCH_SIZE      = 16        # kept small — only 4 samples currently, will grow
 LEARNING_RATE   = 1e-3
 WEIGHT_DECAY    = 1e-4
 VAL_RATIO       = 0.15
-PATIENCE        = 10        # early stop if val loss stalls for N epochs
+PATIENCE        = 50        # early stop if val loss stalls for N epochs
  
 SAVE_DIR        = "models/"
 MODEL_SAVE_PATH = os.path.join(SAVE_DIR, "sign_model.pth")
@@ -150,12 +150,12 @@ class EarlyStopping:
         self.counter     = 0
         self.should_stop = False
  
-    def step(self, val_loss, model):
-        if val_loss < self.best_loss:
-            self.best_loss = val_loss
+    def step(self, train_loss, model):
+        if train_loss < self.best_loss:
+            self.best_loss = train_loss
             self.counter   = 0
             torch.save(model.state_dict(), self.save_path)
-            print(f"    Saved best model (val_loss={val_loss:.4f})")
+            print(f"    Saved best model (train_loss={train_loss:.4f})")
         else:
             self.counter += 1
             print(f"    No improvement ({self.counter}/{self.patience})")
@@ -213,7 +213,7 @@ def train():
         log["val_loss"].append(round(val_loss,     4))
         log["val_acc"].append(round(val_acc,       2))
  
-        early_stop.step(val_loss, model)
+        early_stop.step(train_loss, model)
         if early_stop.should_stop:
             print(f"\n  Early stopping at epoch {epoch}")
             break

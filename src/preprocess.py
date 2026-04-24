@@ -10,30 +10,31 @@
 
 import cv2          # OpenCV  — reads video files frame by frame
 import mediapipe as mp  # MediaPipe — detects hand landmarks
+from mediapipe.tasks import python as mp_python
+from mediapipe.tasks.python import vision
 import numpy as np  # NumPy   — saves data as arrays (.npy files)
 import pandas as pd # Pandas  — creates the metadata.csv file
 import os           # os      — helps us read folder/file paths
 
 # ── Folder paths ────────────────────────────────────────────
-RAW_VIDEOS_DIR   = "raw_videos"        # folder where your .mp4 files are
-LANDMARKS_DIR    = "dataset_landmarks" # folder where .npy files will be saved
+RAW_VIDEOS_DIR   = os.path.join(os.path.dirname(__file__), "..", "data", "raw_videos")
+LANDMARKS_DIR    = os.path.join(os.path.dirname(__file__), "..", "data", "processed_data")
 
 # Create the output folder if it doesn't exist yet
 os.makedirs(LANDMARKS_DIR, exist_ok=True)
 
-# ── MediaPipe setup ─────────────────────────────────────────
-# mp_hands is the MediaPipe hand-detection tool
-mp_hands = mp.solutions.hands
+# ── MediaPipe setup (New Tasks API) ─────────────────────────
+TASK_PATH = os.path.join(os.path.dirname(__file__), "..", "hand_landmarker.task")
 
-# We create a "Hands" detector:
-#   static_image_mode=False  → optimized for video (not single photos)
-#   max_num_hands=2          → detect up to 2 hands at once
-#   min_detection_confidence → how sure MediaPipe must be before saying "yes, that's a hand"
-hands_detector = mp_hands.Hands(
-    static_image_mode=False,
-    max_num_hands=2,
-    min_detection_confidence=0.5
+base_options = mp_python.BaseOptions(model_asset_path=TASK_PATH)
+options = vision.HandLandmarkerOptions(
+    base_options=base_options,
+    num_hands=2,
+    min_hand_detection_confidence=0.5,
+    min_hand_presence_confidence=0.5,
+    running_mode=vision.RunningMode.IMAGE
 )
+hands_detector = vision.HandLandmarker.create_from_options(options)
 
 # ── Helper function: extract landmarks from one video ────────
 def extract_landmarks(video_path):
@@ -64,20 +65,21 @@ def extract_landmarks(video_path):
         # MediaPipe needs the image in RGB color (OpenCV gives BGR by default)
         # So we convert the color order
         frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=frame_rgb)
 
         # Run the hand detector on this frame
-        results = hands_detector.process(frame_rgb)
+        results = hands_detector.detect(mp_image)
 
         # Check if any hand was detected in this frame
-        if results.multi_hand_landmarks:
+        if results.hand_landmarks:
             # Take the FIRST detected hand (index 0)
-            hand = results.multi_hand_landmarks[0]
+            hand = results.hand_landmarks[0]
 
             # Each hand has 21 landmarks (fingertips, knuckles, wrist etc.)
             # Each landmark has x, y, z coordinates
             # We flatten them into a single list of 63 numbers (21 x 3)
             frame_landmarks = []
-            for landmark in hand.landmark:
+            for landmark in hand:
                 frame_landmarks.append(landmark.x)  # horizontal position
                 frame_landmarks.append(landmark.y)  # vertical position
                 frame_landmarks.append(landmark.z)  # depth
@@ -98,8 +100,17 @@ def extract_landmarks(video_path):
         return None
 
     # Convert our list to a NumPy array
-    # Final shape: (number_of_frames, 63)
-    return np.array(all_frames_landmarks)
+    landmarks_array = np.array(all_frames_landmarks)  # (N, 63)
+    n_frames = landmarks_array.shape[0]
+
+    if n_frames >= 30:
+        start = (n_frames - 30) // 2    # take middle 30
+        landmarks_array = landmarks_array[start:start + 30]
+    else:
+        pad = np.zeros((30 - n_frames, 63))
+        landmarks_array = np.vstack([landmarks_array, pad])
+
+    return landmarks_array
 
 
 # ── Main processing loop ─────────────────────────────────────
@@ -166,7 +177,8 @@ for video_filename in video_files:
 metadata_df = pd.DataFrame(metadata_rows)
 
 # Save it as a CSV file in the project root folder
-metadata_df.to_csv("metadata.csv", index=False)
+METADATA_PATH = os.path.join(os.path.dirname(__file__), "..", "metadata.csv")
+metadata_df.to_csv(METADATA_PATH, index=False)
 
 print("-" * 40)
 print(f"Done! Processed {len(metadata_rows)} video(s).")
